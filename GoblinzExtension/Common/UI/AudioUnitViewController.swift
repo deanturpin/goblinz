@@ -5,121 +5,56 @@
 //  Created by Dean Turpin on 14/01/2026.
 //
 
-import Combine
 import CoreAudioKit
-import os
 import SwiftUI
 
-private let log = Logger(subsystem: "Audieaux.GoblinzExtension", category: "AudioUnitViewController")
-
 @MainActor
-public class AudioUnitViewController: AUViewController, AUAudioUnitFactory {
-    var audioUnit: AUAudioUnit?
-    
-    var hostingController: HostingController<GoblinzExtensionMainView>?
-    
-    private var observation: NSKeyValueObservation?
+public final class AudioUnitViewController: AUViewController, AUAudioUnitFactory {
 
-	/* iOS View lifcycle
-	public override func viewWillAppear(_ animated: Bool) {
-		super.viewWillAppear(animated)
-
-		// Recreate any view related resources here..
-	}
-
-	public override func viewDidDisappear(_ animated: Bool) {
-		super.viewDidDisappear(animated)
-
-		// Destroy any view related content here..
-	}
-	*/
-
-	/* macOS View lifcycle
-	public override func viewWillAppear() {
-		super.viewWillAppear()
-		
-		// Recreate any view related resources here..
-	}
-
-	public override func viewDidDisappear() {
-		super.viewDidDisappear()
-
-		// Destroy any view related content here..
-	}
-	*/
-
-	deinit {
-	}
+    private var currentAU: GoblinzExtensionAudioUnit?
+    private var hostingController: HostingController<GoblinzExtensionMainView>?
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        
-        // Accessing the `audioUnit` parameter prompts the AU to be created via createAudioUnit(with:)
-        guard let audioUnit = self.audioUnit else {
-            return
-        }
-        configureSwiftUIView(audioUnit: audioUnit)
+        // optional placeholder SwiftUI view
     }
-    
-	nonisolated public func createAudioUnit(with componentDescription: AudioComponentDescription) throws -> AUAudioUnit {
-		return try DispatchQueue.main.sync {
-			
-			audioUnit = try GoblinzExtensionAudioUnit(componentDescription: componentDescription, options: [])
-			
-			guard let audioUnit = self.audioUnit as? GoblinzExtensionAudioUnit else {
-				log.error("Unable to create GoblinzExtensionAudioUnit")
-				return audioUnit!
-			}
-			
-			defer {
-				// Configure the SwiftUI view after creating the AU, instead of in viewDidLoad,
-				// so that the parameter tree is set up before we build our @AUParameterUI properties
-				DispatchQueue.main.async {
-					self.configureSwiftUIView(audioUnit: audioUnit)
-				}
-			}
-			
-			audioUnit.setupParameterTree(GoblinzExtensionParameterSpecs.createAUParameterTree())
-			
-			self.observation = audioUnit.observe(\.allParameterValues, options: [.new]) { object, change in
-				guard let tree = audioUnit.parameterTree else { return }
-				
-				// This insures the Audio Unit gets initial values from the host.
-				for param in tree.allParameters { param.value = param.value }
-			}
-			
-			guard audioUnit.parameterTree != nil else {
-				log.error("Unable to access AU ParameterTree")
-				return audioUnit
-			}
-			
-			return audioUnit
-		}
-	}
-    
+
+    nonisolated public func createAudioUnit(with componentDescription: AudioComponentDescription) throws -> AUAudioUnit {
+        // Note: this is called off-main; jump to main for UI-related state
+        return try DispatchQueue.main.sync {
+            let au = try GoblinzExtensionAudioUnit(componentDescription: componentDescription, options: [])
+            au.setupParameterTree(GoblinzExtensionParameterSpecs.createAUParameterTree())
+
+            self.currentAU = au
+
+            // Build UI on main after AU exists
+            self.configureSwiftUIView(audioUnit: au)
+
+            return au
+        }
+    }
+
     private func configureSwiftUIView(audioUnit: AUAudioUnit) {
         if let host = hostingController {
             host.removeFromParent()
             host.view.removeFromSuperview()
         }
-        
-        guard let observableParameterTree = audioUnit.observableParameterTree else {
-            return
-        }
-        let content = GoblinzExtensionMainView(parameterTree: observableParameterTree)
+
+        guard let tree = audioUnit.observableParameterTree else { return }
+
+        let content = GoblinzExtensionMainView(parameterTree: tree)
         let host = HostingController(rootView: content)
-        self.addChild(host)
-        host.view.frame = self.view.bounds
-        self.view.addSubview(host.view)
+
+        addChild(host)
+        view.addSubview(host.view)
         hostingController = host
-        
-        // Make sure the SwiftUI view fills the full area provided by the view controller
+
         host.view.translatesAutoresizingMaskIntoConstraints = false
-        host.view.topAnchor.constraint(equalTo: self.view.topAnchor).isActive = true
-        host.view.leadingAnchor.constraint(equalTo: self.view.leadingAnchor).isActive = true
-        host.view.trailingAnchor.constraint(equalTo: self.view.trailingAnchor).isActive = true
-        host.view.bottomAnchor.constraint(equalTo: self.view.bottomAnchor).isActive = true
-        self.view.bringSubviewToFront(host.view)
+        NSLayoutConstraint.activate([
+            host.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            host.view.topAnchor.constraint(equalTo: view.topAnchor),
+            host.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
     }
-    
 }
